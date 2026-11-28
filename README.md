@@ -1,7 +1,7 @@
 # Backpack
 
 Use food, drinks, boosters, skill shards, recipes and eddie shards in Cyberpunk 2077 from an overlay list, without the backpack screen that pauses the game. Single-player only.
-Version 1.2.2 | For game version 2.5 (1.0.1 was built on 2.31) | Status: 1.0.0 failed its in-game test (items were used by themselves); 1.0.1 fixes that cause and is in use in my game and working; 1.1.0 to 1.2.2 (groups, tabs, effect lines) installed in my game for 2.5, tested, not extensively
+Version 1.2.2 | For game version 2.5 (1.0.1 was built on 2.31) | Status: in use in my game and working; 1.1.0 to 1.2.2 (groups, tabs, effect lines) tested on 2.5, not extensively
 
 **Download:** [latest release](https://github.com/penicius-code/cp2077-backpack/releases/latest) (zip; install steps below)
 
