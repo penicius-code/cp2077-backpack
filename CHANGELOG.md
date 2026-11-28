@@ -25,7 +25,7 @@
 ### Changed
 - Sort (Name / Count) applies inside each group. An old config's categories and sort fall back to All and Name.
 
-1.1.0 to 1.2.2 are for game version 2.5. Installed in the author's game; no written test record. Offline mock test: 55 of 55 (1.2.2).
+1.1.0 to 1.2.2 are for game version 2.5. Installed in the author's game; tested, not extensively. Offline mock test: 55 of 55 (1.2.2).
 
 ## 1.0.1 - 2026-11-01
 ### Fixed
@@ -36,7 +36,7 @@
 ### Added
 - Console commands `find` and `restore` to give back items that the 1.0.0 fault used up.
 
-In use in the author's game and working; no written test record.
+In use in the author's game and working; tested, not extensively.
 
 ## 1.0.0 - 2026-11-01
 - First version: overlay window and on-screen list to use backpack items without pausing the game.

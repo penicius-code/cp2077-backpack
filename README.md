@@ -1,7 +1,7 @@
 # Backpack
 
 Use food, drinks, boosters, skill shards, recipes and eddie shards in Cyberpunk 2077 from an overlay list, without the backpack screen that pauses the game. Single-player only.
-Version 1.2.2 | For game version 2.5 (1.0.1 was built on 2.31) | Status: 1.0.0 failed its in-game test (items were used by themselves); 1.0.1 fixes that cause and is in use in my game and working; 1.1.0 to 1.2.2 (groups, tabs, effect lines) installed in my game for 2.5, no written test record
+Version 1.2.2 | For game version 2.5 (1.0.1 was built on 2.31) | Status: 1.0.0 failed its in-game test (items were used by themselves); 1.0.1 fixes that cause and is in use in my game and working; 1.1.0 to 1.2.2 (groups, tabs, effect lines) installed in my game for 2.5, tested, not extensively
 
 **Download:** [latest release](https://github.com/penicius-code/cp2077-backpack/releases/latest) (zip; install steps below)
 
@@ -76,7 +76,7 @@ Console commands in the CET console: `GetMod("CyberslopBackpack").list()`, `.use
 | Version | Game | Result |
 |---|---|---|
 | 1.0.0 | 2.31 | Failed in game, 2026-11-01: items were used by themselves (45 uses in about one minute). |
-| 1.0.1 | 2.31 | Fix for that cause. In use in the author's game and working (author's statement, 2026-11-24). No written test record. An offline mock test with 61 checks passed at the time; that test script was a temporary file and is not part of this repository. |
+| 1.0.1 | 2.31 | Fix for that cause. In use in the author's game and working (author's statement, 2026-11-24). Tested, not extensively. An offline mock test with 61 checks passed at the time; that test script was a temporary file and is not part of this repository. |
 | 1.1.0 to 1.2.2 | 2.5 | Installed in the author's game; no written in-game test record. Checked with an offline mock test (55 of 55 for 1.2.2) and LuaJIT syntax. |
 
 
