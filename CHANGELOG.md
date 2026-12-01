@@ -2,6 +2,24 @@
 
 1.0.0 and 1.0.1 were built on game version 2.31; 1.1.0 and later are for 2.5.
 
+## 1.3.1 - 2026-11-28
+### Changed
+- Back to the 1.2.3 layout (tab bar, rows with grey notes, collapsing group headers) with the colours of Cyberslop Shard Log: item names cyan, selection yellow, used-up items dim grey. The colours come from `cyberslop_ui.lua`, a new file next to `init.lua`. 1.3.0's Recent and Favourites tabs stay; a favourite shows a "* " in front.
+
+## 1.3.0 - 2026-11-28
+### Added
+- Recent tab: the last used items, newest first, in one list. Options: "Items in Recent" (5 to 40, default 15) and "Clear recent". Saved in `recent.json`.
+- Favourites tab: right-click any item in any tab to add or remove it; grouped like All. Saved in `favorites.json`.
+- Items you have none of stay in Recent and Favourites, greyed out; clicking them does nothing.
+- The on-screen list follows the open tab.
+
+## 1.2.3 - 2026-11-28
+### Changed
+- The gold window colours are gone; the window uses CET's default colours.
+- Group headers are real collapsing headers instead of `[-]` / `[+]` rows. Clicks still save to `config.json`; "Open all groups" and "Close all groups" still work.
+
+1.2.3 to 1.3.1 are for game version 2.5. Installed in the author's game; no written test record. Offline mock test: 69 of 69 (1.3.1).
+
 ## 1.2.2 - 2026-11-26
 ### Added
 - Notes and the Medical > Mind and humanity group for the humanity items of Cyberslop Merc Stims; Rejectol's note reads "-15 % humanity damage".

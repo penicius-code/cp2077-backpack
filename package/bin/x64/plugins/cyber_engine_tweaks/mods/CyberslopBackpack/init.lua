@@ -1,7 +1,17 @@
 -- ============================================================
---  Cyberslop Backpack 1.2.2 (2026-11-01; 1.1.0 2026-11-25; 1.2.0 - 1.2.2 2026-11-26; for game 2.5)
+--  Cyberslop Backpack 1.3.1 (2026-11-01; 1.1.0 2026-11-25; 1.2.0 - 1.2.2 2026-11-26; 1.2.3 - 1.3.1 2026-11-28; for game 2.5)
 --  Use backpack items without opening the (pausing) backpack screen.
 -- ============================================================
+-- 1.3.1: keep the 1.2.3 layout, only take the Shard Log colours (cyberslop_ui.lua next to this file,
+--        colours only): item names cyan, notes grey, selection yellow, used-up items dim grey. 1.3.0's chips /
+--        cards are gone, the Recent / Favourites tabs stay.
+-- 1.3.0: two more tabs. "Recent": the last used items, newest first (Options: how many, Clear recent).
+--        "Favourites": right-click any row to mark / unmark it (a "*" in front, like Cyberslop Quick Wardrobe),
+--        grouped like All. Both keep items you have none of left, greyed out with x0, so the list stays put.
+--        Kept in recent.json / favorites.json next to this file. The on-screen list follows the open tab.
+-- 1.2.3: looks like Cyberslop Status Effects: no gold palette any more (CET's default
+--        colours), group headers are real collapsing headers instead of "[-] / [+]" rows
+--        (CET has no SetNextItemOpen, so Open / Close all groups give the headers a fresh ID instead).
 -- 1.2.2: Merc Stims 1.2.0 humanity items (Anchor, Tether, Lumen, Circuit Breaker, Kill Switch) go to
 --        Medical > Mind and humanity next to the neuroblockers, with notes.
 -- 1.2.1: the hover box shows the effect lines the inventory tooltip shows (the item's UIData packages with their
@@ -48,10 +58,13 @@
 -- Config: config.json next to this file. Log: CyberslopBackpack.log.
 -- Console: GetMod("CyberslopBackpack").list() / .use("name part") / .status()
 
-local VERSION = "1.2.2"
+local VERSION = "1.3.1"
+local UI = require("cyberslop_ui")   -- 1.3.1: Shard Log colours only (same folder)
+local hdrGen = 0                   -- 1.2.3: group header ID generation (bumped by Open / Close all groups)
 local OPEN_GUARD = 0.25            -- seconds after the overlay opens in which no click counts
 local BLOCK_LOG_GAP = 2.0          -- same "not used" reason for the same item: log / show it at most this often
 local CONFIG_FILE = "config.json"
+local FAV_FILE, RECENT_FILE = "favorites.json", "recent.json"   -- 1.3.0
 local REFRESH_SECONDS = 1.0       -- list rebuild interval while a list is visible
 local EAT_SOUND = "ui_loot_eat_ui" -- the sound the backpack plays on use
 
@@ -282,13 +295,15 @@ local DEFAULTS = {
     useCooldown = 0.6,        -- seconds between two uses (stops a double click from eating twice)
     collapsed = {},           -- group key -> true when its header is closed
     showHints = true,         -- grey "what it is for" note on each row
+    recentMax = 15,           -- 1.3.0: items kept in the Recent tab
 }
 
 local M = { version = VERSION }
 local cfg = {}
 local st = {
     clock = 0.0, overlay = false,
-    tab = "items", boosterCount = 0,  -- 1.2.0: "items" (All tab) or "boosters"
+    tab = "items", boosterCount = 0,  -- 1.2.0: "items" (All tab) or "boosters"; 1.3.0: "recent", "favs"
+    viewDirty = false,                -- 1.3.0: a favourite changed while the list was drawn
     entries = {}, view = {},          -- all usable entries / filtered + sorted view
     refreshTimer = 0.0, forceRefresh = true,
     selKey = nil, sel = 1,            -- on-screen list selection
@@ -302,6 +317,9 @@ local st = {
     lastBlockMsg = nil, lastBlockAt = -100.0,
 }
 local cache = {}                      -- TDBID key -> classification (records do not change in a session)
+local favs = {}                       -- 1.3.0: key -> { name, group, hint }
+local recent = {}                     -- 1.3.0: { key, name, group, hint }, newest first
+local TAB_LABEL = { items = nil, boosters = "Boosters", recent = "Recent", favs = "Favourites" }
 
 -- ---------------------------------------------------------------- helpers
 
@@ -357,6 +375,59 @@ local function loadConfig()
     cfg.hudRows = math.floor(math.max(3, math.min(30, cfg.hudRows)))
     cfg.hudAlpha = math.max(0.0, math.min(1.0, cfg.hudAlpha))
     cfg.useCooldown = math.max(0.0, math.min(5.0, cfg.useCooldown))
+    cfg.recentMax = math.floor(math.max(5, math.min(40, cfg.recentMax)))
+end
+
+-- 1.3.0: favourites / recent files
+local function readJson(file)
+    local f = io.open(file, "r")
+    if not f then return nil end
+    local text = f:read("*a")
+    f:close()
+    local ok, data = pcall(json.decode, text)
+    if ok and type(data) == "table" then return data end
+    return nil
+end
+
+local function writeJson(file, data)
+    local ok, text = pcall(json.encode, data)
+    if not ok or type(text) ~= "string" then return end
+    local f = io.open(file, "w")
+    if not f then return end
+    f:write(text)
+    f:close()
+end
+
+local function cleanRec(key, r)
+    if type(key) ~= "string" or key == "" or type(r) ~= "table" or type(r.name) ~= "string" then return nil end
+    return { key = key, name = r.name, group = type(r.group) == "string" and r.group or "drug",
+             hint = type(r.hint) == "string" and r.hint or nil }
+end
+
+local function loadLists()
+    favs, recent = {}, {}
+    for k, r in pairs(readJson(FAV_FILE) or {}) do
+        local c = cleanRec(k, r)
+        if c then favs[k] = { name = c.name, group = c.group, hint = c.hint } end
+    end
+    local seen = {}
+    for _, r in ipairs(readJson(RECENT_FILE) or {}) do
+        local c = type(r) == "table" and cleanRec(r.key, r) or nil
+        if c and not seen[c.key] and #recent < 40 then seen[c.key] = true recent[#recent + 1] = c end
+    end
+end
+
+local function saveFavs()
+    local any = next(favs) ~= nil
+    writeJson(FAV_FILE, any and favs or {})
+end
+
+local function saveRecent() writeJson(RECENT_FILE, recent) end
+
+local function favCount()
+    local n = 0
+    for _ in pairs(favs) do n = n + 1 end
+    return n
 end
 
 local function saveConfig()
@@ -549,6 +620,32 @@ local function sortView()
     end)
 end
 
+local function matches(e, needle)
+    return not needle or e.lname:find(needle, 1, true) or (e.hint and e.hint:lower():find(needle, 1, true))
+        or GROUP_BY_KEY[e.group].label:lower():find(needle, 1, true)
+end
+
+-- 1.3.0: Recent / Favourites rows. Items you have none of stay listed as greyed "ghost" rows (qty 0).
+local function listView(needle)
+    local byKey = {}
+    for _, e in ipairs(st.entries) do byKey[e.key] = e end
+    local src = recent
+    if st.tab == "favs" then
+        src = {}
+        for k, f in pairs(favs) do src[#src + 1] = { key = k, name = f.name, group = f.group, hint = f.hint } end
+    end
+    local view = {}
+    for _, r in ipairs(src) do
+        local e = byKey[r.key]
+        if not e then
+            local g = GROUP_BY_KEY[r.group] and r.group or "drug"
+            e = { key = r.key, name = r.name, lname = r.name:lower(), group = g, hint = r.hint, qty = 0, ghost = true }
+        end
+        if matches(e, needle) then view[#view + 1] = e end
+    end
+    return view
+end
+
 local function rebuildView()
     local view = {}
     local needle = st.search ~= "" and st.search:lower() or nil
@@ -563,14 +660,11 @@ local function rebuildView()
         else
             show = (cfg.category == "all" and (e.cat ~= "boosters" or needle ~= nil)) or e.cat == cfg.category
         end
-        if show
-            and (not needle or e.lname:find(needle, 1, true) or (e.hint and e.hint:lower():find(needle, 1, true))
-                 or GROUP_BY_KEY[e.group].label:lower():find(needle, 1, true)) then
-            view[#view + 1] = e
-        end
+        if show and matches(e, needle) then view[#view + 1] = e end
     end
+    if st.tab == "recent" or st.tab == "favs" then view = listView(needle) end
     st.view = view
-    sortView()
+    if st.tab ~= "recent" then sortView() end   -- Recent keeps its newest-first order
     -- keep the on-screen selection on the same item
     st.sel = 1
     if st.selKey then
@@ -672,6 +766,10 @@ end
 
 local function useEntry(e)
     if not e then return false end
+    if e.ghost or (e.qty or 0) < 1 then
+        st.lastResult = string.format("%s: none left in the backpack", e.name)
+        return false
+    end
     if st.clock < st.cooldownUntil then return false end
     local player = getPlayer()
     local reason = blockedReason(player, e)
@@ -697,6 +795,12 @@ local function useEntry(e)
     st.cooldownUntil = st.clock + cfg.useCooldown
     st.lastResult = string.format("Used %s (had %d)", e.name, e.qty)
     log("Used %s [%s] (had %d)", e.name, e.key, e.qty)
+    -- 1.3.0: newest first in Recent, once per item
+    for i = #recent, 1, -1 do if recent[i].key == e.key then table.remove(recent, i) end end
+    table.insert(recent, 1, { key = e.key, name = e.name, group = e.group, hint = e.hint })
+    while #recent > cfg.recentMax do recent[#recent] = nil end
+    saveRecent()
+    if favs[e.key] then favs[e.key] = { name = e.name, group = e.group, hint = e.hint } end
     notify(e.name)
     -- the inventory may update a frame later: refresh soon and once more after a second
     st.refreshTimer = 0.2
@@ -740,7 +844,7 @@ end
 
 -- 1.2.0: console / mock: GetMod("CyberslopBackpack")._setTab("boosters") or ("items")
 function M._setTab(key)
-    if key ~= "boosters" and key ~= "items" then return false end
+    if key ~= "boosters" and key ~= "items" and key ~= "recent" and key ~= "favs" then return false end
     st.tab = key
     rebuildView()
     return true
@@ -826,6 +930,7 @@ end
 
 registerForEvent("onInit", function()
     loadConfig()
+    loadLists()
     log("CyberslopBackpack %s loaded (overlay window %s, list %s)", VERSION, tostring(cfg.showWithOverlay), tostring(cfg.hudOpen))
 end)
 
@@ -884,6 +989,19 @@ end)
 
 -- ---------------------------------------------------------------- drawing
 
+-- 1.3.0: right-click a row (any tab) = favourite on / off
+local function toggleFav(e)
+    if favs[e.key] then
+        favs[e.key] = nil
+        st.lastResult = e.name .. ": removed from favourites"
+    else
+        favs[e.key] = { name = e.name, group = e.group, hint = e.hint }
+        st.lastResult = e.name .. ": added to favourites"
+    end
+    saveFavs()
+    if st.tab == "favs" then st.viewDirty = true end
+end
+
 local function catIndex()
     for i, c in ipairs(CATEGORIES) do if c.key == cfg.category then return i - 1 end end
     return 0
@@ -915,11 +1033,12 @@ local function drawOptions()
     if c then cfg.showWithOverlay = v changed = true end
     v, c = ImGui.Checkbox("Show what each item is for (grey note)", cfg.showHints)
     if c then cfg.showHints = v changed = true end
-    if ImGui.Button("Open all groups") then cfg.collapsed = {} changed = true end
+    if ImGui.Button("Open all groups") then cfg.collapsed = {} hdrGen = hdrGen + 1 changed = true end
     ImGui.SameLine()
     if ImGui.Button("Close all groups") then
         cfg.collapsed = {}
         for _, g in ipairs(GROUPS) do cfg.collapsed[g.key] = true end
+        hdrGen = hdrGen + 1
         changed = true
     end
     ImGui.SetNextItemWidth(150)
@@ -931,23 +1050,42 @@ local function drawOptions()
     ImGui.SetNextItemWidth(150)
     v, c = ImGui.SliderFloat("Seconds between uses", cfg.useCooldown, 0.0, 3.0, "%.1f")
     if c then cfg.useCooldown = v changed = true end
+    ImGui.SetNextItemWidth(150)
+    v, c = ImGui.SliderInt("Items in Recent", cfg.recentMax, 5, 40)
+    if c then
+        cfg.recentMax = v changed = true
+        while #recent > cfg.recentMax do recent[#recent] = nil end
+        saveRecent()
+        if st.tab == "recent" then rebuildView() end
+    end
+    ImGui.SameLine()
+    if ImGui.Button("Clear recent") then
+        recent = {}
+        saveRecent()
+        if st.tab == "recent" then rebuildView() end
+    end
     if changed then saveConfig() end
 end
 
 -- Collapsible group header; returns true when open. Open / closed is kept in cfg.collapsed.
-local HAS_SET_OPEN = nil
+-- 1.2.3: a real CollapsingHeader like Cyberslop Status Effects. ImGui keeps the open state by ID; the ID gets a
+-- generation number, so a new generation (Open / Close all groups) starts from cfg.collapsed again (DefaultOpen).
+-- "###" keeps the ID stable while the item count in the label changes.
+local HAS_HEADER = nil
 local function drawGroupHeader(g, count)
-    if HAS_SET_OPEN == nil then
-        HAS_SET_OPEN = type(ImGui.SetNextItemOpen) == "function" and ImGuiCond ~= nil and ImGuiCond.Always ~= nil
-        log("group headers: %s", HAS_SET_OPEN and "CollapsingHeader" or "fallback rows")
+    if HAS_HEADER == nil then
+        HAS_HEADER = type(ImGui.CollapsingHeader) == "function" and ImGuiTreeNodeFlags ~= nil
+            and ImGuiTreeNodeFlags.DefaultOpen ~= nil
+        log("group headers: %s", HAS_HEADER and "CollapsingHeader" or "fallback rows")
     end
     local wantOpen = not cfg.collapsed[g.key]
-    local label = string.format("%s  (%d)##cbg_%s", g.label, count, g.key)
     local open
-    if HAS_SET_OPEN then
-        ImGui.SetNextItemOpen(wantOpen, ImGuiCond.Always)
-        open = ImGui.CollapsingHeader(label) == true
+    if HAS_HEADER then
+        local label = string.format("%s  (%d)###cbg_%s_%d", g.label, count, g.key, hdrGen)
+        if wantOpen then open = ImGui.CollapsingHeader(label, ImGuiTreeNodeFlags.DefaultOpen) == true
+        else open = ImGui.CollapsingHeader(label) == true end
     else   -- fallback: a plain row that toggles on click (edge-checked like the item rows)
+        local label = string.format("%s  (%d)##cbg_%s", g.label, count, g.key)
         local clicked = ImGui.Selectable((wantOpen and "[-] " or "[+] ") .. label, false) == true
         local k = "grp:" .. g.key
         if clicked then
@@ -1008,11 +1146,13 @@ local function drawWindow()
     if ImGui.BeginTabBar("##cbtabs") then
         if ImGui.BeginTabItem("All###cbtaball") then newTab = "items" ImGui.EndTabItem() end
         if ImGui.BeginTabItem(string.format("Boosters (%d)###cbtabboost", st.boosterCount or 0)) then newTab = "boosters" ImGui.EndTabItem() end
+        if ImGui.BeginTabItem(string.format("Recent (%d)###cbtabrecent", #recent)) then newTab = "recent" ImGui.EndTabItem() end
+        if ImGui.BeginTabItem(string.format("Favourites (%d)###cbtabfav", favCount())) then newTab = "favs" ImGui.EndTabItem() end
         ImGui.EndTabBar()
     end
     if newTab ~= st.tab then st.tab = newTab rebuildView() end
 
-    if st.tab ~= "boosters" then
+    if st.tab == "items" then
         ImGui.SetNextItemWidth(170)
         local ci, cc = ImGui.Combo("##cbcat", catIndex(), CAT_NAMES, #CAT_NAMES)
         if cc then cfg.category = CATEGORIES[ci + 1].key saveConfig() rebuildView() end
@@ -1034,7 +1174,7 @@ local function drawWindow()
 
     if ImGui.CollapsingHeader("Options") then drawOptions() end
 
-    ImGui.TextDisabled(string.format("%d items. Click one to use it.", #st.view))
+    ImGui.TextDisabled(string.format("%d items. Click to use, right-click = favourite.", #st.view))
     if st.lastResult ~= "" then ImGui.TextWrapped(st.lastResult) end
     ImGui.Separator()
 
@@ -1044,23 +1184,32 @@ local function drawWindow()
     local counts = {}
     for _, e in ipairs(st.view) do counts[e.group] = (counts[e.group] or 0) + 1 end
     local curGroup, groupOpen = nil, true
+    local flat = st.tab == "recent"   -- 1.3.0: Recent is one list, newest first, no group headers
     for i, e in ipairs(st.view) do
-        if e.group ~= curGroup then
+        if not flat and e.group ~= curGroup then
             if curGroup and groupOpen then ImGui.Unindent(10) end
             curGroup = e.group
             groupOpen = drawGroupHeader(GROUP_BY_KEY[e.group], counts[e.group] or 0)
             if groupOpen then ImGui.Indent(10) end
         end
         if groupOpen then
-            local text = string.format("%s  x%d", e.name, e.qty)
+            local text = string.format("%s%s  x%d", favs[e.key] and "* " or "", e.name, e.qty)
             local x0 = ImGui.GetCursorPosX()
             -- CET returns the selected state, not "clicked": always pass false, so it is true only on the
             -- frame of a click. The selection is shown by colour instead.
             local isSel = st.selKey == e.key
-            if isSel then ImGui.PushStyleColor(ImGuiCol.Text, 1.0, 0.85, 0.3, 1.0) end
+            -- 1.3.1 Shard Log colours: cyan names, yellow selection, dim used-up items
+            if e.ghost then ImGui.PushStyleColor(ImGuiCol.Text, 0.43, 0.41, 0.38, 1.0)
+            elseif isSel then ImGui.PushStyleColor(ImGuiCol.Text, 0.99, 0.93, 0.63, 1.0)
+            else ImGui.PushStyleColor(ImGuiCol.Text, 0.38, 0.89, 0.94, 1.0) end
             local clicked = ImGui.Selectable(text .. "##cb" .. e.key, false) == true
-            if isSel then ImGui.PopStyleColor(1) end
-            if ImGui.IsItemHovered() and (e.desc or e.hint or e.effects) then drawItemTooltip(e) end
+            ImGui.PopStyleColor(1)
+            local rightClicked = ImGui.IsItemClicked(1) == true
+            if ImGui.IsItemHovered() then
+                if e.ghost then ImGui.SetTooltip("None left in the backpack.")
+                elseif e.desc or e.hint or e.effects then drawItemTooltip(e) end
+            end
+            if rightClicked and not guard then toggleFav(e) end
             if cfg.showHints and e.hint then
                 local w = ImGui.CalcTextSize(text)
                 ImGui.SameLine(x0 + (tonumber(w) or 0) + 14)
@@ -1078,11 +1227,18 @@ local function drawWindow()
         end
     end
     if curGroup and groupOpen then ImGui.Unindent(10) end
-    if #st.view == 0 then ImGui.TextDisabled(st.search ~= "" and "Nothing matches the search." or "Nothing usable in this section.") end
+    if #st.view == 0 then
+        local empty = "Nothing usable in this section."
+        if st.search ~= "" then empty = "Nothing matches the search."
+        elseif st.tab == "recent" then empty = "Nothing used yet."
+        elseif st.tab == "favs" then empty = "No favourites yet. Right-click an item in any tab to add it." end
+        ImGui.TextDisabled(empty)
+    end
     st.prevClicked = clickedNow
     st.prevHeader = st.headerNow
     st.headerNow = {}
     ImGui.EndChild()
+    if st.viewDirty then st.viewDirty = false rebuildView() end
     ImGui.End()
 end
 
@@ -1097,7 +1253,7 @@ local function drawHud()
         return
     end
     local n = #st.view
-    ImGui.Text(string.format("%s  (%d)", st.tab == "boosters" and "Boosters" or CAT_LABEL[cfg.category], n))
+    ImGui.Text(string.format("%s  (%d)", TAB_LABEL[st.tab] or CAT_LABEL[cfg.category], n))
     ImGui.Separator()
     if n == 0 then
         ImGui.TextDisabled("nothing usable")
@@ -1110,11 +1266,11 @@ local function drawHud()
         local lastGroup = nil
         for i = first, last do
             local e = st.view[i]
-            if e.group ~= lastGroup then
+            if st.tab ~= "recent" and e.group ~= lastGroup then
                 lastGroup = e.group
                 ImGui.TextDisabled(GROUP_BY_KEY[e.group].label)
             end
-            local line = string.format("%s x%d", e.name, e.qty)
+            local line = string.format("%s%s x%d", favs[e.key] and "* " or "", e.name, e.qty)
             if i == st.sel and cfg.showHints and e.hint then line = line .. "  - " .. e.hint end
             if i == st.sel then
                 ImGui.PushStyleColor(ImGuiCol.Text, 1.0, 0.85, 0.3, 1.0)
@@ -1131,8 +1287,16 @@ local function drawHud()
 end
 
 registerForEvent("onDraw", function()
-    if st.overlay and cfg.showWithOverlay then drawWindow() end
-    if cfg.hudOpen and hudAllowed() then drawHud() end
+    local win = st.overlay and cfg.showWithOverlay
+    local hud = cfg.hudOpen and hudAllowed()
+    if not win and not hud then return end
+    local n = UI.pushColors()   -- 1.3.1: Shard Log colours around both windows, popped even if a draw throws
+    local ok, err = pcall(function()
+        if win then drawWindow() end
+        if hud then drawHud() end
+    end)
+    UI.popColors(n)
+    if not ok then error(err, 0) end
 end)
 
 return M
